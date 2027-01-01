@@ -19,8 +19,9 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Generate app files
+      - name: Generate Auto Reloader Pro (Full)
         run: |
+          rm -rf app/src
           mkdir -p app/src/main/java/com/custom/autoreloader
           mkdir -p app/src/main/res/layout
           mkdir -p app/src/main/res/values
@@ -38,8 +39,8 @@ jobs:
                   applicationId = "com.custom.autoreloader"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0.0"
+                  versionCode = 2
+                  versionName = "2.0.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -60,13 +61,18 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
               <application
                   android:allowBackup="true"
                   android:label="@string/app_name"
                   android:theme="@style/Theme.Material3.Dark.NoActionBar">
                   <activity
                       android:name=".MainActivity"
-                      android:exported="true">
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -90,7 +96,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">Auto Reloader Pro</string>
-              <string name="accessibility_desc">إعادة فتح التطبيقات المحددة والسحب للتحديث تلقائياً بدون إعلانات أو قيود.</string>
+              <string name="accessibility_desc">إعادة فتح التطبيقات والروابط المحددة وتحديثها تلقائياً بدون إعلانات أو قيود.</string>
           </resources>
           EOF
 
@@ -105,169 +111,348 @@ jobs:
               android:notificationTimeout="100" />
           EOF
 
-          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-              android:layout_width="match_parent"
-              android:layout_height="match_parent"
-              android:orientation="vertical"
-              android:padding="16dp">
-              <TextView
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:text="Auto Reloader Pro"
-                  android:textSize="22sp"
-                  android:textStyle="bold"
-                  android:layout_marginBottom="8dp" />
-              <TextView
-                  android:id="@+id/tvStatus"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:text="الحالة: متوقف"
-                  android:layout_marginBottom="10dp" />
-              <EditText
-                  android:id="@+id/etMinSeconds"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:hint="أقل فاصل زمني (ثانية)"
-                  android:inputType="number"
-                  android:text="15" />
-              <EditText
-                  android:id="@+id/etMaxSeconds"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:hint="أقصى فاصل زمني عشوائي (ثانية)"
-                  android:inputType="number"
-                  android:text="15" />
-              <EditText
-                  android:id="@+id/etMaxReloads"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:hint="عدد التكرارات (0 = غير محدود)"
-                  android:inputType="number"
-                  android:text="0" />
-              <CheckBox
-                  android:id="@+id/cbPullToRefresh"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:text="السحب للتحديث (Pull-to-Refresh)"
-                  android:checked="true" />
-              <CheckBox
-                  android:id="@+id/cbReopenApp"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:text="إعادة فتح التطبيق في المقدمة"
-                  android:checked="true" />
-              <CheckBox
-                  android:id="@+id/cbScreenOnOnly"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:text="العمل فقط والشاشة مضاءة"
-                  android:checked="false" />
-              <Button
-                  android:id="@+id/btnAccessibility"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:text="تفعيل خدمة إمكانية الوصول"
-                  android:layout_marginTop="8dp" />
-              <Button
-                  android:id="@+id/btnToggle"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:text="بدء التشغيل التلقائي"
-                  android:layout_marginTop="8dp" />
-              <ListView
-                  android:id="@+id/lvApps"
-                  android:layout_width="match_parent"
-                  android:layout_height="0dp"
-                  android:layout_weight="1"
-                  android:layout_marginTop="8dp"
-                  android:choiceMode="multipleChoice" />
-          </LinearLayout>
+          cat << 'EOF' > app/src/main/java/com/custom/autoreloader/ReloadModels.kt
+          package com.custom.autoreloader
+
+          import android.content.Context
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.util.UUID
+
+          data class ReloadTask(
+              val id: String = UUID.randomUUID().toString(),
+              val isUrl: Boolean = false,
+              var title: String,
+              var target: String, // packageName or URL
+              var isRandom: Boolean = false,
+              var minSec: Int = 15,
+              var maxSec: Int = 30,
+              var maxReloads: Int = 0, // 0 = unlimited
+              var pullToRefresh: Boolean = true,
+              var wifiOnly: Boolean = false,
+              var mobileOnly: Boolean = false,
+              var screenOnOnly: Boolean = false,
+              var minBattery: Int = 0,
+              var scheduleEnabled: Boolean = false,
+              var startHour: Int = 0,
+              var endHour: Int = 23,
+              var active: Boolean = false,
+              var reloadCount: Int = 0,
+              var remainingSec: Int = 15
+          ) {
+              fun toJson(): JSONObject = JSONObject().apply {
+                  put("id", id)
+                  put("isUrl", isUrl)
+                  put("title", title)
+                  put("target", target)
+                  put("isRandom", isRandom)
+                  put("minSec", minSec)
+                  put("maxSec", maxSec)
+                  put("maxReloads", maxReloads)
+                  put("pullToRefresh", pullToRefresh)
+                  put("wifiOnly", wifiOnly)
+                  put("mobileOnly", mobileOnly)
+                  put("screenOnOnly", screenOnOnly)
+                  put("minBattery", minBattery)
+                  put("scheduleEnabled", scheduleEnabled)
+                  put("startHour", startHour)
+                  put("endHour", endHour)
+                  put("reloadCount", reloadCount)
+              }
+
+              companion object {
+                  fun fromJson(o: JSONObject): ReloadTask = ReloadTask(
+                      id = o.optString("id", UUID.randomUUID().toString()),
+                      isUrl = o.optBoolean("isUrl", false),
+                      title = o.optString("title", "App"),
+                      target = o.optString("target", ""),
+                      isRandom = o.optBoolean("isRandom", false),
+                      minSec = o.optInt("minSec", 15).coerceAtLeast(1),
+                      maxSec = o.optInt("maxSec", 30).coerceAtLeast(1),
+                      maxReloads = o.optInt("maxReloads", 0).coerceAtLeast(0),
+                      pullToRefresh = o.optBoolean("pullToRefresh", true),
+                      wifiOnly = o.optBoolean("wifiOnly", false),
+                      mobileOnly = o.optBoolean("mobileOnly", false),
+                      screenOnOnly = o.optBoolean("screenOnOnly", false),
+                      minBattery = o.optInt("minBattery", 0).coerceIn(0, 100),
+                      scheduleEnabled = o.optBoolean("scheduleEnabled", false),
+                      startHour = o.optInt("startHour", 0).coerceIn(0, 23),
+                      endHour = o.optInt("endHour", 23).coerceIn(0, 23),
+                      reloadCount = o.optInt("reloadCount", 0)
+                  )
+              }
+          }
+
+          object AppState {
+              private const val PREFS = "auto_reloader_prefs"
+              private const val KEY_TASKS = "tasks_json"
+
+              val tasks = mutableListOf<ReloadTask>()
+              var isPaused: Boolean = false
+              var showBubble: Boolean = true
+              var vibrateOnReload: Boolean = false
+              var keepScreenOn: Boolean = false
+              var bubbleSizeDp: Int = 58
+              var bubbleAlphaPct: Int = 95
+              var onUpdate: (() -> Unit)? = null
+
+              fun load(ctx: Context) {
+                  val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                  showBubble = sp.getBoolean("showBubble", true)
+                  vibrateOnReload = sp.getBoolean("vibrateOnReload", false)
+                  keepScreenOn = sp.getBoolean("keepScreenOn", false)
+                  bubbleSizeDp = sp.getInt("bubbleSizeDp", 58)
+                  bubbleAlphaPct = sp.getInt("bubbleAlphaPct", 95)
+
+                  if (tasks.isEmpty()) {
+                      val raw = sp.getString(KEY_TASKS, "[]") ?: "[]"
+                      try {
+                          val arr = JSONArray(raw)
+                          for (i in 0 until arr.length()) {
+                              tasks.add(ReloadTask.fromJson(arr.getJSONObject(i)))
+                          }
+                      } catch (_: Exception) {}
+                  }
+              }
+
+              fun save(ctx: Context) {
+                  val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                  val arr = JSONArray()
+                  tasks.forEach { arr.put(it.toJson()) }
+                  sp.edit()
+                      .putString(KEY_TASKS, arr.toString())
+                      .putBoolean("showBubble", showBubble)
+                      .putBoolean("vibrateOnReload", vibrateOnReload)
+                      .putBoolean("keepScreenOn", keepScreenOn)
+                      .putInt("bubbleSizeDp", bubbleSizeDp)
+                      .putInt("bubbleAlphaPct", bubbleAlphaPct)
+                      .apply()
+              }
+
+              fun totalReloads(): Int = tasks.sumOf { it.reloadCount }
+              fun activeCount(): Int = tasks.count { it.active }
+          }
           EOF
 
-          cat << 'EOF' > app/src/main/java/com/custom/autoreloader/ReloadConfig.kt
+          cat << 'EOF' > app/src/main/java/com/custom/autoreloader/FloatingBubbleView.kt
           package com.custom.autoreloader
-          object ReloadConfig {
-              var selectedPackages: List<String> = emptyList()
-              var minIntervalSec: Long = 15L
-              var maxIntervalSec: Long = 15L
-              var maxReloads: Int = 0
-              var pullToRefresh: Boolean = true
-              var reopenApp: Boolean = true
-              var screenOnOnly: Boolean = false
-              var isRunning: Boolean = false
-              var reloadCount: Int = 0
+
+          import android.content.Context
+          import android.graphics.*
+          import android.view.View
+
+          class FloatingBubbleView(context: Context) : View(context) {
+              var secondsText: String = "0"
+              var progress: Float = 1f
+              var paused: Boolean = false
+
+              private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.parseColor("#E610181F")
+                  style = Paint.Style.FILL
+              }
+              private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.parseColor("#33FFFFFF")
+                  style = Paint.Style.STROKE
+                  strokeWidth = 9f
+              }
+              private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.parseColor("#29C7AC")
+                  style = Paint.Style.STROKE
+                  strokeWidth = 9f
+                  strokeCap = Paint.Cap.ROUND
+              }
+              private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.WHITE
+                  textAlign = Paint.Align.CENTER
+                  typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+              }
+              private val rect = RectF()
+
+              override fun onDraw(canvas: Canvas) {
+                  super.onDraw(canvas)
+                  val cx = width / 2f
+                  val cy = height / 2f
+                  val r = (minOf(width, height) / 2f) - 10f
+                  if (r <= 4f) return
+
+                  canvas.drawCircle(cx, cy, r, bgPaint)
+                  rect.set(cx - r + 4f, cy - r + 4f, cx + r - 4f, cy + r - 4f)
+                  canvas.drawArc(rect, 0f, 360f, false, trackPaint)
+
+                  ringPaint.color = if (paused) Color.parseColor("#E6A23C") else Color.parseColor("#2BB673")
+                  canvas.drawArc(rect, -90f, 360f * progress.coerceIn(0f, 1f), false, ringPaint)
+
+                  val display = if (paused) "❚❚" else secondsText
+                  textPaint.textSize = r * 0.78f
+                  val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+                  canvas.drawText(display, cx, baseline, textPaint)
+              }
           }
           EOF
 
           cat << 'EOF' > app/src/main/java/com/custom/autoreloader/AutoReloadService.kt
           package com.custom.autoreloader
+
           import android.accessibilityservice.AccessibilityService
           import android.accessibilityservice.GestureDescription
+          import android.annotation.SuppressLint
           import android.content.Intent
+          import android.content.IntentFilter
           import android.graphics.Path
-          import android.os.Handler
-          import android.os.Looper
-          import android.os.PowerManager
+          import android.graphics.PixelFormat
+          import android.net.ConnectivityManager
+          import android.net.NetworkCapabilities
+          import android.net.Uri
+          import android.os.*
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.WindowManager
           import android.view.accessibility.AccessibilityEvent
+          import java.util.Calendar
+          import kotlin.math.abs
           import kotlin.random.Random
 
           class AutoReloadService : AccessibilityService() {
+
               private val handler = Handler(Looper.getMainLooper())
-              private var currentIndex = 0
-              companion object { var instance: AutoReloadService? = null }
+              private var windowManager: WindowManager? = null
+              private var bubbleView: FloatingBubbleView? = null
+              private var bubbleParams: WindowManager.LayoutParams? = null
+              private var ticking = false
 
-              override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+              companion object {
+                  var instance: AutoReloadService? = null
+              }
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  instance = this
+                  AppState.load(this)
+                  windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+                  startTicker()
+                  updateBubble()
+              }
+
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-              override fun onInterrupt() { stopReloadLoop() }
-              override fun onDestroy() { super.onDestroy(); stopReloadLoop(); instance = null }
 
-              fun startReloadLoop() {
-                  ReloadConfig.isRunning = true
-                  ReloadConfig.reloadCount = 0
-                  currentIndex = 0
-                  handler.removeCallbacks(reloadRunnable)
-                  handler.post(reloadRunnable)
+              override fun onInterrupt() {
+                  stopAll()
               }
 
-              fun stopReloadLoop() {
-                  ReloadConfig.isRunning = false
-                  handler.removeCallbacks(reloadRunnable)
+              override fun onDestroy() {
+                  super.onDestroy()
+                  ticking = false
+                  handler.removeCallbacksAndMessages(null)
+                  removeBubble()
+                  instance = null
               }
 
-              private val reloadRunnable = object : Runnable {
+              fun startTicker() {
+                  if (ticking) return
+                  ticking = true
+                  handler.post(tickRunnable)
+              }
+
+              fun stopAll() {
+                  AppState.tasks.forEach { it.active = false }
+                  AppState.isPaused = false
+                  updateBubble()
+                  AppState.onUpdate?.invoke()
+              }
+
+              private val tickRunnable = object : Runnable {
                   override fun run() {
-                      if (!ReloadConfig.isRunning) return
-                      val packages = ReloadConfig.selectedPackages
-                      if (packages.isEmpty()) { stopReloadLoop(); return }
-                      if (ReloadConfig.maxReloads > 0 && ReloadConfig.reloadCount >= ReloadConfig.maxReloads) {
-                          stopReloadLoop(); return
+                      if (!ticking) return
+                      val activeTasks = AppState.tasks.filter { it.active }
+                      if (activeTasks.isNotEmpty() && !AppState.isPaused) {
+                          for (task in activeTasks) {
+                              if (task.maxReloads > 0 && task.reloadCount >= task.maxReloads) {
+                                  task.active = false
+                                  continue
+                              }
+                              if (task.remainingSec <= 0) {
+                                  if (checkConditions(task)) {
+                                      executeReload(task)
+                                  }
+                                  task.remainingSec = nextDelaySec(task)
+                              } else {
+                                  task.remainingSec--
+                              }
+                          }
                       }
-                      val pm = getSystemService(POWER_SERVICE) as PowerManager
-                      if (ReloadConfig.screenOnOnly && !pm.isInteractive) { scheduleNext(); return }
-                      val targetPkg = packages[currentIndex % packages.size]
-                      currentIndex++
-                      if (ReloadConfig.reopenApp) {
-                          packageManager.getLaunchIntentForPackage(targetPkg)?.let {
+                      updateBubble()
+                      AppState.onUpdate?.invoke()
+                      handler.postDelayed(this, 1000L)
+                  }
+              }
+
+              private fun nextDelaySec(t: ReloadTask): Int {
+                  val min = t.minSec.coerceAtLeast(1)
+                  val max = t.maxSec.coerceAtLeast(min)
+                  return if (t.isRandom && max > min) Random.nextInt(min, max + 1) else min
+              }
+
+              private fun checkConditions(t: ReloadTask): Boolean {
+                  val pm = getSystemService(POWER_SERVICE) as PowerManager
+                  if (t.screenOnOnly && !pm.isInteractive) return false
+
+                  if (t.minBattery > 0) {
+                      val bm = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                      val level = bm?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                      val scale = bm?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+                      if (level >= 0 && scale > 0) {
+                          val pct = (level * 100) / scale
+                          if (pct < t.minBattery) return false
+                      }
+                  }
+
+                  if (t.wifiOnly || t.mobileOnly) {
+                      val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+                      val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                      val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                      val isCell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+                      if (t.wifiOnly && !isWifi) return false
+                      if (t.mobileOnly && !isCell) return false
+                  }
+
+                  if (t.scheduleEnabled) {
+                      val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                      val inRange = if (t.startHour <= t.endHour) {
+                          h in t.startHour..t.endHour
+                      } else {
+                          h >= t.startHour || h <= t.endHour
+                      }
+                      if (!inRange) return false
+                  }
+                  return true
+              }
+
+              private fun executeReload(t: ReloadTask) {
+                  try {
+                      if (t.isUrl) {
+                          var u = t.target.trim()
+                          if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
+                          val intent = Intent(Intent.ACTION_VIEW, Uri.parse(u)).apply {
+                              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                          }
+                          startActivity(intent)
+                      } else {
+                          packageManager.getLaunchIntentForPackage(t.target)?.let {
                               it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
                               startActivity(it)
                           }
                       }
-                      if (ReloadConfig.pullToRefresh) {
-                          handler.postDelayed({ performPullToRefresh() }, 1500L)
+                      if (t.pullToRefresh) {
+                          handler.postDelayed({ performPullToRefresh() }, 1200L)
                       }
-                      ReloadConfig.reloadCount++
-                      scheduleNext()
-                  }
-              }
-
-              private fun scheduleNext() {
-                  if (!ReloadConfig.isRunning) return
-                  val minMs = ReloadConfig.minIntervalSec.coerceAtLeast(1L) * 1000L
-                  val maxMs = ReloadConfig.maxIntervalSec.coerceAtLeast(ReloadConfig.minIntervalSec) * 1000L
-                  val delay = if (maxMs > minMs) Random.nextLong(minMs, maxMs + 1) else minMs
-                  handler.postDelayed(reloadRunnable, delay)
+                      if (AppState.vibrateOnReload) {
+                          val v = getSystemService(VIBRATOR_SERVICE) as Vibrator
+                          v.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
+                      }
+                      t.reloadCount++
+                      AppState.save(this)
+                  } catch (_: Exception) {}
               }
 
               private fun performPullToRefresh() {
@@ -277,77 +462,615 @@ jobs:
                       moveTo(cx, dm.heightPixels * 0.25f)
                       lineTo(cx, dm.heightPixels * 0.72f)
                   }
-                  dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 450L)).build(), null, null)
+                  val gesture = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0L, 420L))
+                      .build()
+                  dispatchGesture(gesture, null, null)
+              }
+
+              @SuppressLint("ClickableViewAccessibility")
+              fun updateBubble() {
+                  val active = AppState.tasks.filter { it.active }
+                  val canDraw = Settings.canDrawOverlays(this)
+                  if (!AppState.showBubble || active.isEmpty() || !canDraw) {
+                      removeBubble()
+                      return
+                  }
+
+                  val density = resources.displayMetrics.density
+                  val px = (AppState.bubbleSizeDp * density).toInt().coerceAtLeast(90)
+
+                  if (bubbleView == null) {
+                      val bv = FloatingBubbleView(this)
+                      val params = WindowManager.LayoutParams(
+                          px, px,
+                          WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                          PixelFormat.TRANSLUCENT
+                      ).apply {
+                          gravity = Gravity.TOP or Gravity.START
+                          x = (resources.displayMetrics.widthPixels - px - 24).coerceAtLeast(0)
+                          y = (resources.displayMetrics.heightPixels * 0.65f).toInt()
+                      }
+
+                      var initX = 0; var initY = 0
+                      var touchX = 0f; var touchY = 0f
+                      var moved = false
+
+                      bv.setOnTouchListener { _, ev ->
+                          when (ev.action) {
+                              MotionEvent.ACTION_DOWN -> {
+                                  initX = params.x; initY = params.y
+                                  touchX = ev.rawX; touchY = ev.rawY
+                                  moved = false
+                                  true
+                              }
+                              MotionEvent.ACTION_MOVE -> {
+                                  val dx = (ev.rawX - touchX).toInt()
+                                  val dy = (ev.rawY - touchY).toInt()
+                                  if (abs(dx) > 10 || abs(dy) > 10) moved = true
+                                  params.x = initX + dx
+                                  params.y = initY + dy
+                                  windowManager?.updateViewLayout(bv, params)
+                                  true
+                              }
+                              MotionEvent.ACTION_UP -> {
+                                  if (!moved) {
+                                      AppState.isPaused = !AppState.isPaused
+                                      updateBubble()
+                                      AppState.onUpdate?.invoke()
+                                  }
+                                  true
+                              }
+                              else -> false
+                          }
+                      }
+
+                      bubbleView = bv
+                      bubbleParams = params
+                      try { windowManager?.addView(bv, params) } catch (_: Exception) {}
+                  } else {
+                      bubbleParams?.let { p ->
+                          if (p.width != px || p.height != px) {
+                              p.width = px; p.height = px
+                              try { windowManager?.updateViewLayout(bubbleView, p) } catch (_: Exception) {}
+                          }
+                      }
+                  }
+
+                  val next = active.minByOrNull { it.remainingSec } ?: return
+                  val maxS = next.maxSec.coerceAtLeast(next.minSec).coerceAtLeast(1)
+                  bubbleView?.apply {
+                      alpha = (AppState.bubbleAlphaPct.coerceIn(20, 100)) / 100f
+                      paused = AppState.isPaused
+                      secondsText = next.remainingSec.toString()
+                      progress = next.remainingSec.toFloat() / maxS.toFloat()
+                      invalidate()
+                  }
+              }
+
+              private fun removeBubble() {
+                  bubbleView?.let {
+                      try { windowManager?.removeView(it) } catch (_: Exception) {}
+                  }
+                  bubbleView = null
+                  bubbleParams = null
               }
           }
           EOF
 
           cat << 'EOF' > app/src/main/java/com/custom/autoreloader/MainActivity.kt
           package com.custom.autoreloader
+
+          import android.app.AlertDialog
           import android.content.Intent
           import android.content.pm.ApplicationInfo
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
           import android.os.Bundle
           import android.provider.Settings
+          import android.text.InputType
+          import android.view.Gravity
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.WindowManager
           import android.widget.*
           import androidx.appcompat.app.AppCompatActivity
 
           class MainActivity : AppCompatActivity() {
-              private lateinit var appNames: MutableList<String>
-              private lateinit var appPackages: MutableList<String>
+
+              private var currentTab = 0 // 0 = Apps, 1 = URLs, 2 = Settings
+              private lateinit var contentContainer: LinearLayout
+              private lateinit var tvStatsReloads: TextView
+              private lateinit var tvStatsTotal: TextView
+              private lateinit var tvStatsActive: TextView
+              private lateinit var tabApps: TextView
+              private lateinit var tabUrls: TextView
+              private lateinit var tabSettings: TextView
+              private lateinit var fabAdd: Button
+
+              private val bgDark = Color.parseColor("#0D1318")
+              private val cardBg = Color.parseColor("#18212A")
+              private val cardStroke = Color.parseColor("#283644")
+              private val accent = Color.parseColor("#1FA56B")
+              private val accentSoft = Color.parseColor("#221FA56B")
+              private val danger = Color.parseColor("#E05252")
+              private val textMain = Color.parseColor("#F0F4F8")
+              private val textMuted = Color.parseColor("#8C9CAE")
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  setContentView(R.layout.activity_main)
-                  val tvStatus = findViewById<TextView>(R.id.tvStatus)
-                  val etMin = findViewById<EditText>(R.id.etMinSeconds)
-                  val etMax = findViewById<EditText>(R.id.etMaxSeconds)
-                  val etLimit = findViewById<EditText>(R.id.etMaxReloads)
-                  val cbPull = findViewById<CheckBox>(R.id.cbPullToRefresh)
-                  val cbReopen = findViewById<CheckBox>(R.id.cbReopenApp)
-                  val cbScreen = findViewById<CheckBox>(R.id.cbScreenOnOnly)
-                  val btnAcc = findViewById<Button>(R.id.btnAccessibility)
-                  val btnToggle = findViewById<Button>(R.id.btnToggle)
-                  val lvApps = findViewById<ListView>(R.id.lvApps)
+                  AppState.load(this)
+                  applyKeepScreenOn()
+                  setContentView(buildRootView())
+                  AppState.onUpdate = { runOnUiThread { updateStats() } }
+                  renderCurrentTab()
+              }
 
+              override fun onResume() {
+                  super.onResume()
+                  AppState.onUpdate = { runOnUiThread { updateStats() } }
+                  renderCurrentTab()
+              }
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun rounded(color: Int, radiusDp: Int = 14, stroke: Int = 0): GradientDrawable =
+                  GradientDrawable().apply {
+                      setColor(color)
+                      cornerRadius = dp(radiusDp).toFloat()
+                      if (stroke != 0) setStroke(dp(1), stroke)
+                  }
+
+              private fun applyKeepScreenOn() {
+                  if (AppState.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+              }
+
+              private fun buildRootView(): View {
+                  val root = FrameLayout(this).apply { setBackgroundColor(bgDark) }
+                  val mainCol = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                  }
+
+                  // Header
+                  val header = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(18), dp(18), dp(18), dp(12))
+                      setBackgroundColor(Color.parseColor("#111921"))
+                  }
+                  val title = TextView(this).apply {
+                      text = "Auto Reloader Pro"
+                      textSize = 20f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(textMain)
+                      layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                  }
+                  val badge = TextView(this).apply {
+                      text = "بلا قيود"
+                      textSize = 11f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#5CE0A3"))
+                      background = rounded(accentSoft, 99, accent)
+                      setPadding(dp(10), dp(4), dp(10), dp(4))
+                  }
+                  header.addView(title); header.addView(badge)
+                  mainCol.addView(header)
+
+                  // Stats Row
+                  val stats = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setPadding(dp(16), dp(8), dp(16), dp(8))
+                  }
+                  tvStatsReloads = TextView(this)
+                  tvStatsTotal = TextView(this)
+                  tvStatsActive = TextView(this)
+                  listOf(
+                      tvStatsReloads to "Reloads",
+                      tvStatsTotal to "Total",
+                      tvStatsActive to "Active"
+                  ).forEach { (tv, lbl) ->
+                      val box = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                          gravity = Gravity.CENTER
+                          background = rounded(cardBg, 12, cardStroke)
+                          setPadding(dp(8), dp(8), dp(8), dp(8))
+                          layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                              setMargins(dp(4), 0, dp(4), 0)
+                          }
+                      }
+                      tv.text = "0"; tv.textSize = 16f; tv.setTypeface(null, Typeface.BOLD); tv.setTextColor(Color.parseColor("#5CE0A3"))
+                      val l = TextView(this).apply { text = lbl; textSize = 11f; setTextColor(textMuted) }
+                      box.addView(tv); box.addView(l)
+                      stats.addView(box)
+                  }
+                  mainCol.addView(stats)
+
+                  // Scroll Content
+                  val scroll = ScrollView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                  }
+                  contentContainer = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(6), dp(16), dp(90))
+                  }
+                  scroll.addView(contentContainer)
+                  mainCol.addView(scroll)
+
+                  // Bottom Navigation
+                  val nav = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setBackgroundColor(Color.parseColor("#10171F"))
+                      setPadding(dp(8), dp(10), dp(8), dp(14))
+                  }
+                  tabApps = makeTab("التطبيقات", 0)
+                  tabUrls = makeTab("الروابط", 1)
+                  tabSettings = makeTab("الإعدادات", 2)
+                  nav.addView(tabApps); nav.addView(tabUrls); nav.addView(tabSettings)
+                  mainCol.addView(nav)
+
+                  root.addView(mainCol)
+
+                  // Floating + Button
+                  fabAdd = Button(this).apply {
+                      text = "+"
+                      textSize = 26f
+                      setTextColor(Color.WHITE)
+                      background = rounded(accent, 99)
+                      layoutParams = FrameLayout.LayoutParams(dp(58), dp(58)).apply {
+                          gravity = Gravity.BOTTOM or Gravity.END
+                          setMargins(dp(20), dp(20), dp(20), dp(78))
+                      }
+                      setOnClickListener {
+                          if (currentTab == 0) showAppPicker() else if (currentTab == 1) showAddUrlDialog()
+                      }
+                  }
+                  root.addView(fabAdd)
+                  return root
+              }
+
+              private fun makeTab(label: String, index: Int): TextView = TextView(this).apply {
+                  text = label
+                  gravity = Gravity.CENTER
+                  textSize = 13f
+                  setTypeface(null, Typeface.BOLD)
+                  setPadding(dp(8), dp(8), dp(8), dp(8))
+                  layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                  setOnClickListener {
+                      currentTab = index
+                      renderCurrentTab()
+                  }
+              }
+
+              private fun updateStats() {
+                  tvStatsReloads.text = AppState.totalReloads().toString()
+                  tvStatsTotal.text = AppState.tasks.size.toString()
+                  tvStatsActive.text = AppState.activeCount().toString()
+              }
+
+              private fun renderCurrentTab() {
+                  updateStats()
+                  listOf(tabApps, tabUrls, tabSettings).forEachIndexed { i, tv ->
+                      if (i == currentTab) {
+                          tv.setTextColor(Color.parseColor("#5CE0A3"))
+                          tv.background = rounded(accentSoft, 12)
+                      } else {
+                          tv.setTextColor(textMuted)
+                          tv.background = null
+                      }
+                  }
+                  fabAdd.visibility = if (currentTab == 2) View.GONE else View.VISIBLE
+                  contentContainer.removeAllViews()
+                  when (currentTab) {
+                      0 -> renderTasks(false)
+                      1 -> renderTasks(true)
+                      2 -> renderSettings()
+                  }
+              }
+
+              private fun renderTasks(isUrlTab: Boolean) {
+                  val items = AppState.tasks.filter { it.isUrl == isUrlTab }
+                  if (items.isEmpty()) {
+                      val empty = TextView(this).apply {
+                          text = if (isUrlTab) "لا توجد روابط مضافة\nاضغط + لإضافة رابط" else "لا توجد تطبيقات مضافة\nاضغط + لاختيار تطبيق"
+                          gravity = Gravity.CENTER
+                          textSize = 15f
+                          setTextColor(textMuted)
+                          setPadding(0, dp(90), 0, dp(20))
+                      }
+                      contentContainer.addView(empty)
+                      return
+                  }
+
+                  if (items.size >= 2) {
+                      val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(8)) }
+                      val startAll = Button(this).apply {
+                          text = "تشغيل الكل"
+                          setTextColor(Color.WHITE); background = rounded(accent, 10)
+                          layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(0, 0, dp(4), 0) }
+                          setOnClickListener {
+                              if (!ensureServiceReady()) return@setOnClickListener
+                              items.forEach { it.active = true; it.remainingSec = it.minSec }
+                              AppState.isPaused = false
+                              AutoReloadService.instance?.updateBubble()
+                              renderCurrentTab()
+                          }
+                      }
+                      val stopAll = Button(this).apply {
+                          text = "إيقاف الكل"
+                          setTextColor(Color.WHITE); background = rounded(danger, 10)
+                          layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(4), 0, 0, 0) }
+                          setOnClickListener {
+                              items.forEach { it.active = false }
+                              AutoReloadService.instance?.updateBubble()
+                              renderCurrentTab()
+                          }
+                      }
+                      bar.addView(startAll); bar.addView(stopAll)
+                      contentContainer.addView(bar)
+                  }
+
+                  for (task in items) {
+                      val card = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                          background = rounded(cardBg, 16, if (task.active) accent else cardStroke)
+                          setPadding(dp(14), dp(12), dp(14), dp(12))
+                          layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                              setMargins(0, 0, 0, dp(10))
+                          }
+                          setOnClickListener { showTaskSettingsDialog(task) }
+                      }
+
+                      val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                      val info = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                          layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                      }
+                      val tName = TextView(this).apply { text = task.title; textSize = 16f; setTypeface(null, Typeface.BOLD); setTextColor(textMain) }
+                      val timerStr = if (task.isRandom) "${task.minSec}-${task.maxSec}s عشوائي" else "${task.minSec}s"
+                      val limStr = if (task.maxReloads == 0) "بلا حد" else "الحد ${task.maxReloads}"
+                      val tSub = TextView(this).apply {
+                          text = "${if (task.active) "يعمل • ${task.remainingSec}s" else "متوقف"} • $timerStr • $limStr • (${task.reloadCount})"
+                          textSize = 12f
+                          setTextColor(if (task.active) Color.parseColor("#5CE0A3") else textMuted)
+                      }
+                      info.addView(tName); info.addView(tSub)
+
+                      val btnRun = Button(this).apply {
+                          text = if (task.active) "Stop ■" else "Start ▶"
+                          textSize = 12f
+                          setTextColor(Color.WHITE)
+                          background = rounded(if (task.active) danger else accent, 10)
+                          layoutParams = LinearLayout.LayoutParams(dp(92), dp(40))
+                          setOnClickListener {
+                              if (!task.active) {
+                                  if (!ensureServiceReady()) return@setOnClickListener
+                                  task.active = true
+                                  task.remainingSec = task.minSec
+                                  AppState.isPaused = false
+                              } else {
+                                  task.active = false
+                              }
+                              AutoReloadService.instance?.updateBubble()
+                              renderCurrentTab()
+                          }
+                      }
+                      top.addView(info); top.addView(btnRun)
+                      card.addView(top)
+                      contentContainer.addView(card)
+                  }
+              }
+
+              private fun ensureServiceReady(): Boolean {
+                  if (AutoReloadService.instance == null) {
+                      Toast.makeText(this, "فعّل خدمة إمكانية الوصول أولاً من الإعدادات", Toast.LENGTH_LONG).show()
+                      currentTab = 2
+                      renderCurrentTab()
+                      return false
+                  }
+                  if (AppState.showBubble && !Settings.canDrawOverlays(this)) {
+                      Toast.makeText(this, "اسمح بالظهور فوق التطبيقات لإظهار الفقاعة العائمة", Toast.LENGTH_LONG).show()
+                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                  }
+                  return true
+              }
+
+              private fun showAppPicker() {
                   val pm = packageManager
                   val apps = pm.getInstalledApplications(0)
                       .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 && pm.getLaunchIntentForPackage(it.packageName) != null }
                       .sortedBy { pm.getApplicationLabel(it).toString().lowercase() }
-                  appNames = apps.map { "${pm.getApplicationLabel(it)} (${it.packageName})" }.toMutableList()
-                  appPackages = apps.map { it.packageName }.toMutableList()
-                  lvApps.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_multiple_choice, appNames)
+                  val names = apps.map { pm.getApplicationLabel(it).toString() }.toTypedArray()
+                  val checked = BooleanArray(apps.size)
 
-                  btnAcc.setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                  btnToggle.setOnClickListener {
-                      val service = AutoReloadService.instance
-                      if (service == null) {
-                          Toast.makeText(this, "فعّل خدمة إمكانية الوصول أولاً", Toast.LENGTH_LONG).show()
-                          return@setOnClickListener
-                      }
-                      if (ReloadConfig.isRunning) {
-                          service.stopReloadLoop()
-                          btnToggle.text = "بدء التشغيل التلقائي"
-                          tvStatus.text = "الحالة: متوقف"
-                      } else {
-                          val selected = mutableListOf<String>()
-                          val checked = lvApps.checkedItemPositions
-                          for (i in appPackages.indices) if (checked.get(i)) selected.add(appPackages[i])
-                          if (selected.isEmpty()) {
-                              Toast.makeText(this, "اختر تطبيقاً واحداً على الأقل", Toast.LENGTH_SHORT).show()
-                              return@setOnClickListener
+                  AlertDialog.Builder(this)
+                      .setTitle("اختر التطبيقات (عدد غير محدود)")
+                      .setMultiChoiceItems(names, checked) { _, which, isChecked -> checked[which] = isChecked }
+                      .setPositiveButton("إضافة") { _, _ ->
+                          apps.forEachIndexed { i, app ->
+                              if (checked[i] && AppState.tasks.none { !it.isUrl && it.target == app.packageName }) {
+                                  AppState.tasks.add(ReloadTask(isUrl = false, title = names[i], target = app.packageName))
+                              }
                           }
-                          ReloadConfig.selectedPackages = selected
-                          ReloadConfig.minIntervalSec = etMin.text.toString().toLongOrNull() ?: 15L
-                          ReloadConfig.maxIntervalSec = etMax.text.toString().toLongOrNull() ?: ReloadConfig.minIntervalSec
-                          ReloadConfig.maxReloads = etLimit.text.toString().toIntOrNull() ?: 0
-                          ReloadConfig.pullToRefresh = cbPull.isChecked
-                          ReloadConfig.reopenApp = cbReopen.isChecked
-                          ReloadConfig.screenOnOnly = cbScreen.isChecked
-                          service.startReloadLoop()
-                          btnToggle.text = "إيقاف التشغيل"
-                          tvStatus.text = "الحالة: يعمل على ${selected.size} تطبيق"
+                          AppState.save(this)
+                          renderCurrentTab()
+                      }
+                      .setNegativeButton("إلغاء", null)
+                      .show()
+              }
+
+              private fun showAddUrlDialog() {
+                  val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), 0) }
+                  val etTitle = EditText(this).apply { hint = "اسم الموقع (مثلاً: أخبار)"; setTextColor(textMain) }
+                  val etUrl = EditText(this).apply { hint = "https://example.com"; inputType = InputType.TYPE_TEXT_VARIATION_URI; setTextColor(textMain) }
+                  box.addView(etTitle); box.addView(etUrl)
+
+                  AlertDialog.Builder(this)
+                      .setTitle("إضافة رابط للتحديث التلقائي")
+                      .setView(box)
+                      .setPositiveButton("إضافة") { _, _ ->
+                          val url = etUrl.text.toString().trim()
+                          if (url.isNotEmpty()) {
+                              val title = etTitle.text.toString().trim().ifEmpty { url }
+                              AppState.tasks.add(ReloadTask(isUrl = true, title = title, target = url))
+                              AppState.save(this)
+                              renderCurrentTab()
+                          }
+                      }
+                      .setNegativeButton("إلغاء", null)
+                      .show()
+              }
+
+              private fun showTaskSettingsDialog(task: ReloadTask) {
+                  val scroll = ScrollView(this)
+                  val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), dp(8)) }
+                  scroll.addView(box)
+
+                  val cbRandom = CheckBox(this).apply { text = "مؤقت عشوائي (Random Timer)"; isChecked = task.isRandom; setTextColor(textMain) }
+                  val etMin = EditText(this).apply { hint = "أقل فاصل (ثانية)"; inputType = InputType.TYPE_CLASS_NUMBER; setText(task.minSec.toString()); setTextColor(textMain) }
+                  val etMax = EditText(this).apply { hint = "أقصى فاصل عشوائي (ثانية)"; inputType = InputType.TYPE_CLASS_NUMBER; setText(task.maxSec.toString()); setTextColor(textMain) }
+
+                  val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  listOf("15s" to 15, "30s" to 30, "1m" to 60, "5m" to 300).forEach { (lbl, sec) ->
+                      val b = Button(this).apply {
+                          text = lbl; textSize = 11f
+                          setOnClickListener { etMin.setText(sec.toString()); if (!cbRandom.isChecked) etMax.setText(sec.toString()) }
+                          layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+                      }
+                      presets.addView(b)
+                  }
+
+                  val etLimit = EditText(this).apply { hint = "عدد التكرارات (0 = بلا حد)"; inputType = InputType.TYPE_CLASS_NUMBER; setText(task.maxReloads.toString()); setTextColor(textMain) }
+                  val cbPull = CheckBox(this).apply { text = "السحب للتحديث (Pull-to-Refresh)"; isChecked = task.pullToRefresh; setTextColor(textMain) }
+                  val cbWifi = CheckBox(this).apply { text = "WiFi فقط"; isChecked = task.wifiOnly; setTextColor(textMain) }
+                  val cbMob = CheckBox(this).apply { text = "بيانات الهاتف فقط"; isChecked = task.mobileOnly; setTextColor(textMain) }
+                  val cbScreen = CheckBox(this).apply { text = "فقط والشاشة مضاءة"; isChecked = task.screenOnOnly; setTextColor(textMain) }
+                  val etBat = EditText(this).apply { hint = "الحد الأدنى للبطارية % (0 = بلا حد)"; inputType = InputType.TYPE_CLASS_NUMBER; setText(task.minBattery.toString()); setTextColor(textMain) }
+                  val cbSched = CheckBox(this).apply { text = "جدولة الوقت (مفتوحة مجاناً)"; isChecked = task.scheduleEnabled; setTextColor(textMain) }
+                  val etSH = EditText(this).apply { hint = "ساعة البدء (0-23)"; inputType = InputType.TYPE_CLASS_NUMBER; setText(task.startHour.toString()); setTextColor(textMain) }
+                  val etEH = EditText(this).apply { hint = "ساعة الإيقاف (0-23)"; inputType = InputType.TYPE_CLASS_NUMBER; setText(task.endHour.toString()); setTextColor(textMain) }
+
+                  listOf(cbRandom, etMin, etMax, presets, etLimit, cbPull, cbWifi, cbMob, cbScreen, etBat, cbSched, etSH, etEH).forEach { box.addView(it) }
+
+                  AlertDialog.Builder(this)
+                      .setTitle("إعدادات: ${task.title}")
+                      .setView(scroll)
+                      .setPositiveButton("حفظ") { _, _ ->
+                          task.isRandom = cbRandom.isChecked
+                          task.minSec = (etMin.text.toString().toIntOrNull() ?: 15).coerceAtLeast(1)
+                          task.maxSec = (etMax.text.toString().toIntOrNull() ?: task.minSec).coerceAtLeast(task.minSec)
+                          task.maxReloads = (etLimit.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
+                          task.pullToRefresh = cbPull.isChecked
+                          task.wifiOnly = cbWifi.isChecked
+                          task.mobileOnly = cbMob.isChecked
+                          task.screenOnOnly = cbScreen.isChecked
+                          task.minBattery = (etBat.text.toString().toIntOrNull() ?: 0).coerceIn(0, 100)
+                          task.scheduleEnabled = cbSched.isChecked
+                          task.startHour = (etSH.text.toString().toIntOrNull() ?: 0).coerceIn(0, 23)
+                          task.endHour = (etEH.text.toString().toIntOrNull() ?: 23).coerceIn(0, 23)
+                          AppState.save(this)
+                          renderCurrentTab()
+                      }
+                      .setNeutralButton("حذف") { _, _ ->
+                          task.active = false
+                          AppState.tasks.remove(task)
+                          AppState.save(this)
+                          AutoReloadService.instance?.updateBubble()
+                          renderCurrentTab()
+                      }
+                      .setNegativeButton("إلغاء", null)
+                      .show()
+              }
+
+              private fun renderSettings() {
+                  // Permissions card
+                  val accOk = AutoReloadService.instance != null
+                  val ovOk = Settings.canDrawOverlays(this)
+                  val permCard = makeCard("الصلاحيات المطلوبة")
+                  val btnAcc = Button(this).apply {
+                      text = if (accOk) "✓ إمكانية الوصول: مفعّلة" else "تفعيل إمكانية الوصول (Accessibility)"
+                      setTextColor(Color.WHITE); background = rounded(if (accOk) accent else Color.parseColor("#2B3947"), 10)
+                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                  }
+                  val btnOv = Button(this).apply {
+                      text = if (ovOk) "✓ الفقاعة فوق التطبيقات: مسموحة" else "السماح بالظهور فوق التطبيقات (الفقاعة)"
+                      setTextColor(Color.WHITE); background = rounded(if (ovOk) accent else Color.parseColor("#2B3947"), 10)
+                      layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(8), 0, 0) }
+                      setOnClickListener { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+                  }
+                  permCard.addView(btnAcc); permCard.addView(btnOv)
+                  contentContainer.addView(permCard)
+
+                  // Floating Bubble card
+                  val bubCard = makeCard("الفقاعة العائمة (Floating Bubble)")
+                  val swBub = Switch(this).apply {
+                      text = "إظهار الفقاعة العائمة (اضغطها لإيقاف/استئناف)"
+                      isChecked = AppState.showBubble; setTextColor(textMain)
+                      setOnCheckedChangeListener { _, v ->
+                          AppState.showBubble = v; AppState.save(this@MainActivity)
+                          AutoReloadService.instance?.updateBubble()
                       }
                   }
+                  val tvSize = TextView(this).apply { text = "حجم الفقاعة: ${AppState.bubbleSizeDp}"; setTextColor(textMuted); setPadding(0, dp(10), 0, 0) }
+                  val sbSize = SeekBar(this).apply {
+                      max = 60; progress = (AppState.bubbleSizeDp - 36).coerceIn(0, 60)
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, f: Boolean) {
+                              AppState.bubbleSizeDp = 36 + p
+                              tvSize.text = "حجم الفقاعة: ${AppState.bubbleSizeDp}"
+                              AutoReloadService.instance?.updateBubble()
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) { AppState.save(this@MainActivity) }
+                      })
+                  }
+                  val tvAlpha = TextView(this).apply { text = "شفافية الفقاعة: ${AppState.bubbleAlphaPct}%"; setTextColor(textMuted); setPadding(0, dp(8), 0, 0) }
+                  val sbAlpha = SeekBar(this).apply {
+                      max = 80; progress = (AppState.bubbleAlphaPct - 20).coerceIn(0, 80)
+                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, p: Int, f: Boolean) {
+                              AppState.bubbleAlphaPct = 20 + p
+                              tvAlpha.text = "شفافية الفقاعة: ${AppState.bubbleAlphaPct}%"
+                              AutoReloadService.instance?.updateBubble()
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) { AppState.save(this@MainActivity) }
+                      })
+                  }
+                  bubCard.addView(swBub); bubCard.addView(tvSize); bubCard.addView(sbSize); bubCard.addView(tvAlpha); bubCard.addView(sbAlpha)
+                  contentContainer.addView(bubCard)
+
+                  // General options
+                  val genCard = makeCard("إعدادات عامة")
+                  val swVib = Switch(this).apply {
+                      text = "اهتزاز خفيف عند كل تحديث"
+                      isChecked = AppState.vibrateOnReload; setTextColor(textMain)
+                      setOnCheckedChangeListener { _, v -> AppState.vibrateOnReload = v; AppState.save(this@MainActivity) }
+                  }
+                  val swKeep = Switch(this).apply {
+                      text = "إبقاء الشاشة مضاءة أثناء فتح التطبيق"
+                      isChecked = AppState.keepScreenOn; setTextColor(textMain)
+                      setOnCheckedChangeListener { _, v -> AppState.keepScreenOn = v; AppState.save(this@MainActivity); applyKeepScreenOn() }
+                  }
+                  genCard.addView(swVib); genCard.addView(swKeep)
+                  contentContainer.addView(genCard)
+              }
+
+              private fun makeCard(titleText: String): LinearLayout = LinearLayout(this).apply {
+                  orientation = LinearLayout.VERTICAL
+                  background = rounded(cardBg, 16, cardStroke)
+                  setPadding(dp(14), dp(12), dp(14), dp(14))
+                  layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                      setMargins(0, 0, 0, dp(12))
+                  }
+                  addView(TextView(this@MainActivity).apply {
+                      text = titleText; textSize = 14f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#5CE0A3"))
+                      setPadding(0, 0, 0, dp(8))
+                  })
               }
           }
           EOF
