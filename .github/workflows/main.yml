@@ -19,6 +19,339 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Generate app files
+        run: |
+          mkdir -p app/src/main/java/com/custom/autoreloader
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/xml
+
+          cat << 'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.custom.autoreloader"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.custom.autoreloader"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+              <application
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:theme="@style/Theme.Material3.Dark.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".AutoReloadService"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/strings.xml
+          <resources>
+              <string name="app_name">Auto Reloader Pro</string>
+              <string name="accessibility_desc">إعادة فتح التطبيقات المحددة والسحب للتحديث تلقائياً بدون إعلانات أو قيود.</string>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="false"
+              android:description="@string/accessibility_desc"
+              android:notificationTimeout="100" />
+          EOF
+
+          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:padding="16dp">
+              <TextView
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Auto Reloader Pro"
+                  android:textSize="22sp"
+                  android:textStyle="bold"
+                  android:layout_marginBottom="8dp" />
+              <TextView
+                  android:id="@+id/tvStatus"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="الحالة: متوقف"
+                  android:layout_marginBottom="10dp" />
+              <EditText
+                  android:id="@+id/etMinSeconds"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:hint="أقل فاصل زمني (ثانية)"
+                  android:inputType="number"
+                  android:text="15" />
+              <EditText
+                  android:id="@+id/etMaxSeconds"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:hint="أقصى فاصل زمني عشوائي (ثانية)"
+                  android:inputType="number"
+                  android:text="15" />
+              <EditText
+                  android:id="@+id/etMaxReloads"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:hint="عدد التكرارات (0 = غير محدود)"
+                  android:inputType="number"
+                  android:text="0" />
+              <CheckBox
+                  android:id="@+id/cbPullToRefresh"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="السحب للتحديث (Pull-to-Refresh)"
+                  android:checked="true" />
+              <CheckBox
+                  android:id="@+id/cbReopenApp"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="إعادة فتح التطبيق في المقدمة"
+                  android:checked="true" />
+              <CheckBox
+                  android:id="@+id/cbScreenOnOnly"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="العمل فقط والشاشة مضاءة"
+                  android:checked="false" />
+              <Button
+                  android:id="@+id/btnAccessibility"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="تفعيل خدمة إمكانية الوصول"
+                  android:layout_marginTop="8dp" />
+              <Button
+                  android:id="@+id/btnToggle"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="بدء التشغيل التلقائي"
+                  android:layout_marginTop="8dp" />
+              <ListView
+                  android:id="@+id/lvApps"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1"
+                  android:layout_marginTop="8dp"
+                  android:choiceMode="multipleChoice" />
+          </LinearLayout>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/custom/autoreloader/ReloadConfig.kt
+          package com.custom.autoreloader
+          object ReloadConfig {
+              var selectedPackages: List<String> = emptyList()
+              var minIntervalSec: Long = 15L
+              var maxIntervalSec: Long = 15L
+              var maxReloads: Int = 0
+              var pullToRefresh: Boolean = true
+              var reopenApp: Boolean = true
+              var screenOnOnly: Boolean = false
+              var isRunning: Boolean = false
+              var reloadCount: Int = 0
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/custom/autoreloader/AutoReloadService.kt
+          package com.custom.autoreloader
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.content.Intent
+          import android.graphics.Path
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.PowerManager
+          import android.view.accessibility.AccessibilityEvent
+          import kotlin.random.Random
+
+          class AutoReloadService : AccessibilityService() {
+              private val handler = Handler(Looper.getMainLooper())
+              private var currentIndex = 0
+              companion object { var instance: AutoReloadService? = null }
+
+              override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() { stopReloadLoop() }
+              override fun onDestroy() { super.onDestroy(); stopReloadLoop(); instance = null }
+
+              fun startReloadLoop() {
+                  ReloadConfig.isRunning = true
+                  ReloadConfig.reloadCount = 0
+                  currentIndex = 0
+                  handler.removeCallbacks(reloadRunnable)
+                  handler.post(reloadRunnable)
+              }
+
+              fun stopReloadLoop() {
+                  ReloadConfig.isRunning = false
+                  handler.removeCallbacks(reloadRunnable)
+              }
+
+              private val reloadRunnable = object : Runnable {
+                  override fun run() {
+                      if (!ReloadConfig.isRunning) return
+                      val packages = ReloadConfig.selectedPackages
+                      if (packages.isEmpty()) { stopReloadLoop(); return }
+                      if (ReloadConfig.maxReloads > 0 && ReloadConfig.reloadCount >= ReloadConfig.maxReloads) {
+                          stopReloadLoop(); return
+                      }
+                      val pm = getSystemService(POWER_SERVICE) as PowerManager
+                      if (ReloadConfig.screenOnOnly && !pm.isInteractive) { scheduleNext(); return }
+                      val targetPkg = packages[currentIndex % packages.size]
+                      currentIndex++
+                      if (ReloadConfig.reopenApp) {
+                          packageManager.getLaunchIntentForPackage(targetPkg)?.let {
+                              it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                              startActivity(it)
+                          }
+                      }
+                      if (ReloadConfig.pullToRefresh) {
+                          handler.postDelayed({ performPullToRefresh() }, 1500L)
+                      }
+                      ReloadConfig.reloadCount++
+                      scheduleNext()
+                  }
+              }
+
+              private fun scheduleNext() {
+                  if (!ReloadConfig.isRunning) return
+                  val minMs = ReloadConfig.minIntervalSec.coerceAtLeast(1L) * 1000L
+                  val maxMs = ReloadConfig.maxIntervalSec.coerceAtLeast(ReloadConfig.minIntervalSec) * 1000L
+                  val delay = if (maxMs > minMs) Random.nextLong(minMs, maxMs + 1) else minMs
+                  handler.postDelayed(reloadRunnable, delay)
+              }
+
+              private fun performPullToRefresh() {
+                  val dm = resources.displayMetrics
+                  val cx = dm.widthPixels / 2f
+                  val path = Path().apply {
+                      moveTo(cx, dm.heightPixels * 0.25f)
+                      lineTo(cx, dm.heightPixels * 0.72f)
+                  }
+                  dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 450L)).build(), null, null)
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/custom/autoreloader/MainActivity.kt
+          package com.custom.autoreloader
+          import android.content.Intent
+          import android.content.pm.ApplicationInfo
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.*
+          import androidx.appcompat.app.AppCompatActivity
+
+          class MainActivity : AppCompatActivity() {
+              private lateinit var appNames: MutableList<String>
+              private lateinit var appPackages: MutableList<String>
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+                  val tvStatus = findViewById<TextView>(R.id.tvStatus)
+                  val etMin = findViewById<EditText>(R.id.etMinSeconds)
+                  val etMax = findViewById<EditText>(R.id.etMaxSeconds)
+                  val etLimit = findViewById<EditText>(R.id.etMaxReloads)
+                  val cbPull = findViewById<CheckBox>(R.id.cbPullToRefresh)
+                  val cbReopen = findViewById<CheckBox>(R.id.cbReopenApp)
+                  val cbScreen = findViewById<CheckBox>(R.id.cbScreenOnOnly)
+                  val btnAcc = findViewById<Button>(R.id.btnAccessibility)
+                  val btnToggle = findViewById<Button>(R.id.btnToggle)
+                  val lvApps = findViewById<ListView>(R.id.lvApps)
+
+                  val pm = packageManager
+                  val apps = pm.getInstalledApplications(0)
+                      .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 && pm.getLaunchIntentForPackage(it.packageName) != null }
+                      .sortedBy { pm.getApplicationLabel(it).toString().lowercase() }
+                  appNames = apps.map { "${pm.getApplicationLabel(it)} (${it.packageName})" }.toMutableList()
+                  appPackages = apps.map { it.packageName }.toMutableList()
+                  lvApps.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_multiple_choice, appNames)
+
+                  btnAcc.setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                  btnToggle.setOnClickListener {
+                      val service = AutoReloadService.instance
+                      if (service == null) {
+                          Toast.makeText(this, "فعّل خدمة إمكانية الوصول أولاً", Toast.LENGTH_LONG).show()
+                          return@setOnClickListener
+                      }
+                      if (ReloadConfig.isRunning) {
+                          service.stopReloadLoop()
+                          btnToggle.text = "بدء التشغيل التلقائي"
+                          tvStatus.text = "الحالة: متوقف"
+                      } else {
+                          val selected = mutableListOf<String>()
+                          val checked = lvApps.checkedItemPositions
+                          for (i in appPackages.indices) if (checked.get(i)) selected.add(appPackages[i])
+                          if (selected.isEmpty()) {
+                              Toast.makeText(this, "اختر تطبيقاً واحداً على الأقل", Toast.LENGTH_SHORT).show()
+                              return@setOnClickListener
+                          }
+                          ReloadConfig.selectedPackages = selected
+                          ReloadConfig.minIntervalSec = etMin.text.toString().toLongOrNull() ?: 15L
+                          ReloadConfig.maxIntervalSec = etMax.text.toString().toLongOrNull() ?: ReloadConfig.minIntervalSec
+                          ReloadConfig.maxReloads = etLimit.text.toString().toIntOrNull() ?: 0
+                          ReloadConfig.pullToRefresh = cbPull.isChecked
+                          ReloadConfig.reopenApp = cbReopen.isChecked
+                          ReloadConfig.screenOnOnly = cbScreen.isChecked
+                          service.startReloadLoop()
+                          btnToggle.text = "إيقاف التشغيل"
+                          tvStatus.text = "الحالة: يعمل على ${selected.size} تطبيق"
+                      }
+                  }
+              }
+          }
+          EOF
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
